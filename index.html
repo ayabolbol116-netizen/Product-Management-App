@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Product Management App</title>
+
+  <!-- Supabase JS (UMD build) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js/dist/umd/supabase.min.js"></script>
+
+  <style>
+    :root{
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --accent: #2563eb;
+      --muted: #6b7280;
+      --danger: #ef4444;
+      --success: #10b981;
+      --radius: 10px;
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    body{
+      margin:0;
+      padding:24px;
+      background:var(--bg);
+      color:#111827;
+    }
+    .container{
+      max-width:900px;
+      margin:0 auto;
+    }
+    header{
+      display:flex;
+      align-items:center;
+      gap:16px;
+      margin-bottom:18px;
+    }
+    h1{
+      margin:0;
+      font-size:1.5rem;
+    }
+    .card{
+      background:var(--card);
+      padding:18px;
+      border-radius:var(--radius);
+      box-shadow: 0 6px 18px rgba(15,23,42,0.06);
+      margin-bottom:16px;
+    }
+    form{
+      display:flex;
+      gap:8px;
+      align-items:center;
+      flex-wrap:wrap;
+    }
+    input[type="text"]{
+      flex:1 1 300px;
+      padding:10px 12px;
+      border:1px solid #e5e7eb;
+      border-radius:8px;
+      font-size:1rem;
+    }
+    button{
+      padding:10px 14px;
+      border-radius:8px;
+      border: none;
+      cursor:pointer;
+      font-weight:600;
+      font-size:0.95rem;
+    }
+    button.primary{
+      background:var(--accent);
+      color:white;
+    }
+    button.ghost{
+      background:transparent;
+      color:var(--muted);
+      border:1px solid #e5e7eb;
+    }
+    table{
+      width:100%;
+      border-collapse:collapse;
+      margin-top:12px;
+    }
+    th, td{
+      text-align:left;
+      padding:12px 10px;
+      border-bottom:1px solid #f1f5f9;
+      vertical-align:middle;
+    }
+    th{
+      color:var(--muted);
+      font-weight:600;
+      font-size:0.9rem;
+    }
+    td.actions{
+      display:flex;
+      gap:8px;
+    }
+    .empty{
+      text-align:center;
+      padding:24px;
+      color:var(--muted);
+    }
+    .small{
+      font-size:0.9rem;
+      color:var(--muted);
+    }
+    .msg {
+      margin-top:10px;
+      padding:8px 12px;
+      border-radius:8px;
+      font-size:0.95rem;
+      display:inline-block;
+    }
+    .msg.error { background:#fff0f0; color:var(--danger); border:1px solid #fee2e2; }
+    .msg.success { background:#ecfdf5; color:var(--success); border:1px solid #bbf7d0; }
+    .loading-dot {
+      display:inline-block;
+      width:8px;height:8px;border-radius:999px;background:var(--accent);
+      animation: blink 1s infinite;
+      vertical-align:middle;margin-left:8px;
+    }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.15} }
+
+    @media (max-width:600px){
+      form { flex-direction:column; align-items:stretch; }
+      .actions { justify-content:flex-end; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Product Management App</h1>
+      <div class="small">Connected to Supabase (Postgres)</div>
+    </header>
+
+    <section class="card" id="formCard">
+      <form id="productForm" onsubmit="return false;">
+        <input type="text" id="productName" placeholder="Enter product name" autocomplete="off" />
+        <button class="primary" id="addBtn" type="button">Add Product</button>
+        <button class="ghost" id="refreshBtn" type="button">Refresh</button>
+      </form>
+
+      <div id="feedback" style="margin-top:12px;"></div>
+    </section>
+
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <div><strong>Products</strong></div>
+        <div class="small" id="countLabel">0 items</div>
+      </div>
+
+      <div id="tableWrap">
+        <table id="productsTable" aria-live="polite">
+          <thead>
+            <tr>
+              <th style="width:60%;">Name</th>
+              <th style="width:40%;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="productsTbody">
+            <tr><td class="empty" colspan="2">Loading products…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // -----------------------
+    // CONFIG - Replace these
+    // -----------------------
+    const SUPABASE_URL = "https://bsltlicljmawjihdwgmv.supabase.co/"; // <-- REPLACE
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJzbHRsaWNsam1hd2ppaGR3Z212Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjUxNDE0NjIsImV4cCI6MjA4MDcxNzQ2Mn0._UUsRmKCRLooXziTuKpWh6MleKSt46Nc0wjMX7fcxTs"; // <-- REPLACE
+    // -----------------------
+
+    // Create Supabase client using the UMD global "supabase" loaded from CDN
+    const supabase = supabaseJs.createClient
+      ? supabaseJs.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+      : (window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null);
+
+    if (!supabase) {
+      document.getElementById('productsTbody').innerHTML = '<tr><td class="empty" colspan="2">Supabase client failed to initialize. Check that the supabase script loaded and your keys are set.</td></tr>';
+      throw new Error("Supabase client not initialized");
+    }
+
+    // DOM elements
+    const productNameInput = document.getElementById('productName');
+    const addBtn = document.getElementById('addBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const productsTbody = document.getElementById('productsTbody');
+    const feedback = document.getElementById('feedback');
+    const countLabel = document.getElementById('countLabel');
+
+    // Utility to show messages
+    function showMessage(text, type = 'success', ms = 3500) {
+      feedback.innerHTML = '';
+      const div = document.createElement('div');
+      div.className = 'msg ' + (type === 'error' ? 'error' : 'success');
+      div.textContent = text;
+      feedback.appendChild(div);
+      if (ms > 0) setTimeout(() => { if (feedback.contains(div)) feedback.removeChild(div); }, ms);
+    }
+
+    function setLoadingRow() {
+      productsTbody.innerHTML = '<tr><td class="empty" colspan="2">Loading products… <span class="loading-dot"></span></td></tr>';
+      countLabel.textContent = '…';
+    }
+
+    // Fetch products from Supabase
+    async function loadProducts() {
+      setLoadingRow();
+      try {
+        const { data, error } = await supabase
+          .from('products')
+          .select('id, name')
+          .order('id', { ascending: true });
+
+        if (error) throw error;
+
+        renderProducts(data || []);
+      } catch (err) {
+        console.error(err);
+        productsTbody.innerHTML = `<tr><td class="empty" colspan="2">Error loading products: ${escapeHtml(err.message || err)}</td></tr>`;
+        countLabel.textContent = '0 items';
+      }
+    }
+
+    // Render product rows
+    function renderProducts(items) {
+      if (!items || items.length === 0) {
+        productsTbody.innerHTML = '<tr><td class="empty" colspan="2">No products found.</td></tr>';
+        countLabel.textContent = '0 items';
+        return;
+      }
+      countLabel.textContent = items.length + (items.length === 1 ? ' item' : ' items');
+      productsTbody.innerHTML = '';
+      items.forEach(prod => {
+        const tr = document.createElement('tr');
+
+        const tdName = document.createElement('td');
+        tdName.textContent = prod.name;
+        tdName.setAttribute('data-id', prod.id);
+        tr.appendChild(tdName);
+
+        const tdActions = document.createElement('td');
+        tdActions.className = 'actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.textContent = 'Edit';
+        editBtn.className = 'ghost';
+        editBtn.onclick = () => onEditProduct(prod.id, prod.name);
+
+        const delBtn = document.createElement('button');
+        delBtn.textContent = 'Delete';
+        delBtn.style.background = 'transparent';
+        delBtn.style.color = 'var(--danger)';
+        delBtn.style.border = '1px solid #fee2e2';
+        delBtn.onclick = () => onDeleteProduct(prod.id, prod.name);
+
+        tdActions.appendChild(editBtn);
+        tdActions.appendChild(delBtn);
+        tr.appendChild(tdActions);
+
+        productsTbody.appendChild(tr);
+      });
+    }
+
+    // Add product
+    async function addProduct() {
+      const name = productNameInput.value.trim();
+      if (!name) {
+        showMessage('Product name cannot be empty.', 'error');
+        return;
+      }
+      addBtn.disabled = true;
+      addBtn.textContent = 'Adding…';
+      try {
+        const { data, error } = await supabase
+          .from('products')
+          .insert([{ name }])
+          .select('id, name')
+          .single();
+
+        if (error) throw error;
+
+        productNameInput.value = '';
+        showMessage(`Added "${data.name}".`);
+        await loadProducts();
+      } catch (err) {
+        console.error(err);
+        showMessage('Failed to add product: ' + (err.message || err), 'error', 6000);
+      } finally {
+        addBtn.disabled = false;
+        addBtn.textContent = 'Add Product';
+      }
+    }
+
+    // Edit product (prompt-based)
+    async function onEditProduct(id, currentName) {
+      const newName = prompt('Edit product name:', currentName);
+      if (newName === null) return; // cancelled
+      const trimmed = String(newName).trim();
+      if (!trimmed) {
+        showMessage('Product name cannot be empty.', 'error');
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('products')
+          .update({ name: trimmed })
+          .eq('id', id)
+          .select('id, name')
+          .single();
+
+        if (error) throw error;
+        showMessage(`Updated to "${data.name}".`);
+        await loadProducts();
+      } catch (err) {
+        console.error(err);
+        showMessage('Failed to update: ' + (err.message || err), 'error', 6000);
+      }
+    }
+
+    // Delete product
+    async function onDeleteProduct(id, name) {
+      const ok = confirm(`Delete product "${name}" ? This cannot be undone.`);
+      if (!ok) return;
+      try {
+        const { error } = await supabase
+          .from('products')
+          .delete()
+          .eq('id', id);
+
+        if (error) throw error;
+        showMessage(`Deleted "${name}".`);
+        await loadProducts();
+      } catch (err) {
+        console.error(err);
+        showMessage('Failed to delete: ' + (err.message || err), 'error', 6000);
+      }
+    }
+
+    // small escape helper for error insertion into DOM (used in loadProducts catch)
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"'`=\/]/g, function(s) {
+        return ({
+          '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','/':'&#x2F;','`':'&#x60;','=':'&#x3D;'
+        })[s];
+      });
+    }
+
+    // Attach handlers
+    addBtn.addEventListener('click', addProduct);
+    refreshBtn.addEventListener('click', loadProducts);
+    productNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') addProduct();
+    });
+
+    // Initial load
+    loadProducts();
+  </script>
+</body>
+</html>
